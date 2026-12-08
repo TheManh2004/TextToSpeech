@@ -1,0 +1,13 @@
+.venv*/
+__pycache__/
+*.pyc
+.env
+
+data/raw/wavs/*
+data/processed/*
+models/pretrained/*
+models/finetuned/*
+outputs/samples/*
+logs/*
+!**/.gitkeep
+.cache/
