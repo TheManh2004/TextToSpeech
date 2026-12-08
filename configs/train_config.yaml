@@ -28,7 +28,7 @@ data:
   hub_split: train
   text_column: text
   audio_column: audio
-  max_samples: 1500        # ~1500 câu (~2.5 giờ audio); null = dùng hết ~25h
+  max_samples: 3000        # ~1500 câu (~2.5 giờ audio); null = dùng hết ~25h
   # --- tiền xử lý ---
   processed_dir: data/processed
   sampling_rate: 16000     # SpeechT5 yêu cầu 16 kHz
@@ -51,7 +51,7 @@ training:
   gradient_accumulation_steps: 2
   learning_rate: 1.0e-5
   warmup_steps: 100
-  max_steps: 1000          # TỔNG số bước của run này (run mới -> đếm lại từ 0)
+  max_steps: 2000          # TỔNG số bước của run này (run mới -> đếm lại từ 0)
   eval_steps: 200
   save_steps: 200
   logging_steps: 25

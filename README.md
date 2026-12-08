@@ -59,10 +59,29 @@ python scripts/inference.py --text "..." --speaker-wav path\to\giong_mau.wav
 | Đã train xong, muốn train thêm trên **cùng dữ liệu** | Tăng `max_steps` (vd 300 → 600) rồi chạy `python scripts/train.py --resume`. |
 | Muốn train với **dữ liệu mới hoặc nhiều hơn** | 1. Đặt `model.init_from: models/finetuned/<run cũ>/final`. 2. Đổi `training.run_name` sang tên mới (vd `speecht5_vi_v2`) để giữ lại model cũ. 3. Sửa phần `data` (vd `max_samples: 1000`). 4. Chạy `prepare_dataset.py` rồi `train.py` (**không** dùng `--resume`). |
 
+## Train bằng GPU AMD (DirectML) hoặc CPU
+
+Chọn thiết bị bằng `training.device` trong config (`auto | cpu | cuda | dml`) hoặc tham số `--device`.
+
+```powershell
+.\setup.ps1 -DirectML                                                   # tạo .venv-dml (một lần)
+.\.venv-dml\Scripts\python.exe scripts\train.py --device dml            # train trên GPU AMD
+.\.venv\Scripts\python.exe scripts\train.py --device cpu                # train trên CPU
+# So sánh tốc độ: chạy N bước, không eval/không lưu
+.\.venv\Scripts\python.exe scripts\train.py --device cpu --bench 10
+.\.venv-dml\Scripts\python.exe scripts\train.py --device dml --bench 10
+```
+
+- `.venv-dml` ghim `torch 2.4.1` + `torch-directml 0.2.5` (cùng bộ với Vin-project). Môi trường này chỉ dùng để train.
+  `prepare_dataset.py` và `inference.py` vẫn chạy bằng `.venv`.
+- HF Trainer không chạy được trên DirectML, nên `dml` dùng vòng train riêng `src/tts/manual_trainer.py`
+  (cùng tham số, cùng tag TensorBoard). Checkpoint của hai cách **không dùng lẫn được**:
+  khi chạy `--resume`, phải dùng cùng thiết bị với lần train trước.
+- Đã đo trên RX 580 (batch 4 × 2): DML khoảng **4,7 giây/bước**, CPU khoảng **17,5 giây/bước**.
+
 ## Lưu ý về phần cứng
 
-Máy này dùng GPU AMD RX 580: PyTorch trên Windows không dùng được GPU này (không có CUDA),
-nên train sẽ chạy trên CPU, rất chậm. CPU hợp để chạy thử; khi train thật, nên dùng:
+Máy này dùng GPU AMD RX 580: không có CUDA. Dùng DirectML như trên, hoặc CPU (chậm). Khi train dài, có thể dùng:
 
 - **Google Colab / Kaggle** (GPU T4 miễn phí): upload cả thư mục, chạy `pip install torch torchaudio -r requirements.txt`, rồi chạy các script như trên. `fp16: auto` sẽ tự bật.
 - Với GPU khoảng 16 GB, cấu hình mặc định (batch 4 × accumulation 8) là ổn. Nếu bị hết VRAM, giảm `per_device_train_batch_size`.

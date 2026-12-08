@@ -13,6 +13,7 @@ from pathlib import Path
 
 import torch
 from torch.utils.data import DataLoader
+from tqdm import tqdm
 from transformers import get_linear_schedule_with_warmup
 
 STATE_FILE = "manual_state.pt"
@@ -59,7 +60,7 @@ class ManualTrainer:
     def evaluate(self) -> float:
         self.model.eval()
         total, n = 0.0, 0
-        for batch in self.eval_dl:
+        for batch in tqdm(self.eval_dl, desc="eval", leave=False, dynamic_ncols=True):
             loss = self.model(**_to_device(batch, self.device)).loss
             total += loss.item() * batch["input_ids"].shape[0]
             n += batch["input_ids"].shape[0]
@@ -69,13 +70,14 @@ class ManualTrainer:
     def _save(self, step, opt, sched, best):
         ck = self.out_dir / f"checkpoint-{step}"
         ck.mkdir(parents=True, exist_ok=True)
-        self.model.to("cpu")  # safetensors serialises CPU tensors only
-        self.model.save_pretrained(str(ck))
-        self.model.to(self.device)
+        # safetensors needs CPU tensors. Save a CPU copy: never move the model itself, since on
+        # DirectML .to() replaces the Parameter objects and the optimizer would lose them.
+        cpu_state = {k: v.detach().cpu() for k, v in self.model.state_dict().items()}
+        self.model.save_pretrained(str(ck), state_dict=cpu_state)
         self.processor.save_pretrained(str(ck))
         torch.save({"step": step, "optimizer": _to_cpu(opt.state_dict()),
                     "scheduler": sched.state_dict(), "best": best}, ck / STATE_FILE)
-        print(f"Saving model checkpoint to {ck}")
+        tqdm.write(f"Saving model checkpoint to {ck}")
         # rotate, never deleting the best checkpoint
         limit = self.t.get("save_total_limit")
         if limit:
@@ -128,6 +130,8 @@ class ManualTrainer:
         step_times = []
         opt.zero_grad(set_to_none=True)
         t_step = time.perf_counter()
+        # print() would break the bar line: everything inside the loop goes through tqdm.write
+        bar = tqdm(total=max_steps, initial=step, desc="train", unit="step", dynamic_ncols=True)
         while step < max_steps:
             for batch in self.train_dl:
                 loss = model(**_to_device(batch, device)).loss / accum
@@ -147,14 +151,16 @@ class ManualTrainer:
                 step_times.append(now - t_step)
                 t_step = now
                 epoch = step * accum * t["per_device_train_batch_size"] / self.n_train
+                bar.update(1)
+                bar.set_postfix(loss=f"{log_loss / log_n:.4f}", epoch=f"{epoch:.2f}")
 
                 if bench:
-                    print(f"  step {step}/{max_steps}: {step_times[-1]:.2f} s  loss={log_loss / log_n:.4f}")
+                    tqdm.write(f"  step {step}/{max_steps}: {step_times[-1]:.2f} s  loss={log_loss / log_n:.4f}")
                 elif step % t["logging_steps"] == 0 or step == max_steps:
                     avg = log_loss / log_n
                     lr = sched.get_last_lr()[0]
                     sps = (now - t_log) / log_n
-                    print(f"{{'loss': {avg:.4f}, 'grad_norm': {grad_norm:.4f}, 'learning_rate': {lr:.3e}, "
+                    tqdm.write(f"{{'loss': {avg:.4f}, 'grad_norm': {grad_norm:.4f}, 'learning_rate': {lr:.3e}, "
                           f"'epoch': {epoch:.2f}}}  step {step}/{max_steps}  {sps:.2f} s/step")
                     for k, v in (("loss", avg), ("grad_norm", grad_norm), ("learning_rate", lr), ("epoch", epoch)):
                         writer.add_scalar(f"train/{k}", v, step)
@@ -162,7 +168,7 @@ class ManualTrainer:
 
                 if not bench and (step % t["eval_steps"] == 0 or step == max_steps):
                     ev = self.evaluate()
-                    print(f"{{'eval_loss': {ev:.4f}, 'epoch': {epoch:.2f}}}  step {step}")
+                    tqdm.write(f"{{'eval_loss': {ev:.4f}, 'epoch': {epoch:.2f}}}  step {step}")
                     writer.add_scalar("eval/loss", ev, step)
                     if ev < best["loss"]:
                         best = {"loss": ev, "path": str(self.out_dir / f"checkpoint-{step}")}
@@ -174,6 +180,7 @@ class ManualTrainer:
 
                 if step >= max_steps:
                     break
+        bar.close()
 
         if bench:
             timed = step_times[1:] or step_times  # first step includes warm-up / kernel compilation
