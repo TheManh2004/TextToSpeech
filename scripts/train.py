@@ -3,6 +3,7 @@
     .venv/Scripts/python.exe scripts/train.py                      # thiết bị theo training.device trong config
     .venv/Scripts/python.exe scripts/train.py --resume             # tiếp tục từ checkpoint gần nhất (của máy nào cũng được)
     .venv/Scripts/python.exe scripts/train.py --no-sync            # không tải/đẩy Hugging Face Hub lần này
+    python scripts/train.py --resume --push-every 1000             # Colab/Kaggle: đẩy lên Hub mỗi ~1000 bước
     .venv/Scripts/python.exe scripts/train.py --device cpu         # ép chạy CPU
     .venv-dml/Scripts/python.exe scripts/train.py --device dml       # GPU AMD qua DirectML
 
@@ -63,6 +64,9 @@ def main():
     ap.add_argument("--bench", type=int, default=0, metavar="N",
                     help="chỉ đo tốc độ: chạy N bước rồi dừng, không eval/không lưu")
     ap.add_argument("--no-sync", action="store_true", help="không đồng bộ Hugging Face Hub lần này")
+    ap.add_argument("--push-every", type=int, default=None, metavar="N",
+                    help="đẩy checkpoint lên Hub cả trong lúc train, mỗi khi đã train thêm >= N bước "
+                         "(cho Colab/Kaggle: phiên có thể bị ngắt bất cứ lúc nào). Mặc định: sync.push_every_steps, 0 = tắt")
     args = ap.parse_args()
     cfg = load_config(args.config)
 
@@ -109,8 +113,26 @@ def main():
     model.config.use_cache = False
     collator = TTSDataCollatorWithPadding(processor, model.config.reduction_factor)
 
+    push_every = args.push_every if args.push_every is not None else int((cfg.get("sync") or {}).get("push_every_steps") or 0)
+    on_save = None
+    if sync and push_every > 0:
+        from tqdm import tqdm
+
+        last_push = [checkpoint_step(latest_checkpoint(out_dir)) if args.resume else 0]
+
+        def on_save(step):
+            if step - last_push[0] < push_every:
+                return
+            try:
+                sync.push(f"{t['run_name']}: step {step} (đẩy định kỳ)")
+                last_push[0] = step
+            except (Exception, SystemExit) as e:  # noqa: BLE001  keep training; the checkpoint is on disk
+                tqdm.write(f"LỖI khi đẩy định kỳ lên Hub (vẫn train tiếp): {e}")
+
+        print(f"Đẩy định kỳ lên Hub: mỗi >= {push_every} bước (ở lần lưu checkpoint kế tiếp)")
+
     trainer = ManualTrainer(model, processor, ds["train"], ds["test"], collator, t, out_dir,
-                            abspath(cfg["paths"]["logs_dir"]) / t["run_name"], device, fp16=fp16)
+                            abspath(cfg["paths"]["logs_dir"]) / t["run_name"], device, fp16=fp16, on_save=on_save)
     if args.bench:
         trainer.train(args.bench, bench=True)
         return

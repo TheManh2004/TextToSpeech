@@ -1,0 +1,20 @@
+# Run laptop v2: train tiếp model laptop (speecht5_vi_laptop, 2000 bước trên 3000 mẫu) với 5000 mẫu.
+# Run mới vì dữ liệu đổi: tập test được chia lại, nên eval_loss không so được với run cũ.
+# Kế thừa train_laptop.yaml -> train_config.yaml; chỉ ghi các giá trị khác.
+#
+#   .venv/Scripts/python.exe scripts/prepare_dataset.py --config configs/train_laptop_v2.yaml
+#   .venv/Scripts/python.exe scripts/train.py --config configs/train_laptop_v2.yaml            # lần đầu
+#   .venv/Scripts/python.exe scripts/train.py --config configs/train_laptop_v2.yaml --resume   # các lần sau
+#   .venv/Scripts/python.exe scripts/inference.py --config configs/train_laptop_v2.yaml --text "Xin chào"
+extends: train_laptop.yaml
+
+model:
+  init_from: models/finetuned/speecht5_vi_laptop/final   # model laptop đã train (dùng cả tokenizer của nó)
+
+data:
+  max_samples: 5000                        # 3000 mẫu cũ + 2000 mẫu mới (lấy theo thứ tự từ đầu dataset)
+  processed_dir: data/processed_laptop_v2  # thư mục riêng, không ghi đè dữ liệu 3000 mẫu
+
+training:
+  run_name: speecht5_vi_laptop_v2
+  max_steps: 6000          # ~4750 câu train / batch 8 ~ 594 bước/epoch -> ~10 epoch; laptop ~1 giây/bước

@@ -3,38 +3,38 @@
 # ============================================================
 
 paths:
-  pretrained_dir: models/pretrained     # nơi lưu model tải từ Hugging Face
-  finetuned_dir: models/finetuned       # nơi lưu model sau fine-tune
-  outputs_dir: outputs/samples          # file .wav sinh ra khi inference
-  logs_dir: logs                        # tensorboard logs
+  pretrained_dir: models/pretrained # nơi lưu model tải từ Hugging Face
+  finetuned_dir: models/finetuned # nơi lưu model sau fine-tune
+  outputs_dir: outputs/samples # file .wav sinh ra khi inference
+  logs_dir: logs # tensorboard logs
 
 model:
-  pretrained: microsoft/speecht5_tts            # model TTS gốc
-  vocoder: microsoft/speecht5_hifigan           # vocoder: mel -> waveform
-  speaker_encoder: speechbrain/spkrec-xvect-voxceleb  # tạo speaker embedding (x-vector 512 chiều)
+  pretrained: microsoft/speecht5_tts # model TTS gốc
+  vocoder: microsoft/speecht5_hifigan # vocoder: mel -> waveform
+  speaker_encoder: speechbrain/spkrec-xvect-voxceleb # tạo speaker embedding (x-vector 512 chiều)
   # Train tiếp từ một model ĐÃ fine-tune (vd khi bổ sung dữ liệu):
   #   init_from: models/finetuned/speecht5_vi/final
   # null = bắt đầu từ model gốc ở trên. Nếu thư mục không tồn tại (vd máy vừa clone,
   # models/finetuned không có trong git) thì tự dùng model gốc và in cảnh báo.
-  init_from: models/finetuned/speecht5_vi/final   # train tiếp từ model v1 (300 câu)
+  init_from: models/finetuned/speecht5_vi/final # train tiếp từ model v1 (300 câu)
 
 data:
-  source: hub              # local | hub
+  source: hub # local | hub
   # --- source: local (định dạng kiểu LJSpeech) ---
   local_dir: data/raw
-  metadata_file: metadata.csv   # mỗi dòng: file_name|text
+  metadata_file: metadata.csv # mỗi dòng: file_name|text
   # --- source: hub (dataset trên Hugging Face Hub) ---
-  hub_dataset: awghuku/infore25  # InfoRe ~25h, 1 giọng nữ, 16 kHz, CC-BY-4.0 (~2.7 GB)
+  hub_dataset: awghuku/infore25 # InfoRe ~25h, 1 giọng nữ, 16 kHz, CC-BY-4.0 (~2.7 GB)
   hub_config: null
   hub_split: train
   text_column: text
   audio_column: audio
-  max_samples: 3000        # ~1500 câu (~2.5 giờ audio); null = dùng hết ~25h
+  max_samples: 3000 # ~1500 câu (~2.5 giờ audio); null = dùng hết ~25h
   # --- tiền xử lý ---
   processed_dir: data/processed
-  sampling_rate: 16000     # SpeechT5 yêu cầu 16 kHz
+  sampling_rate: 16000 # SpeechT5 yêu cầu 16 kHz
   lowercase: true
-  max_input_tokens: 200    # bỏ câu quá dài
+  max_input_tokens: 200 # bỏ câu quá dài
   min_audio_seconds: 0.5
   max_audio_seconds: 15.0
   test_size: 0.05
@@ -44,7 +44,7 @@ training:
   # auto | cpu | cuda | dml   (dml = GPU AMD qua DirectML, phải chạy bằng .venv-dml)
   # auto: cuda nếu có -> dml nếu đang ở .venv-dml -> cpu.  Tham số --device ghi đè giá trị này.
   device: auto
-  run_name: speecht5_vi_v2   # tên mới để giữ lại model v1 (speecht5_vi)
+  run_name: speecht5_vi_v2 # tên mới để giữ lại model v1 (speecht5_vi)
   # Batch hiệu dụng = batch x accum, giữ cố định trên mọi máy để kết quả train giống nhau.
   # 1500 câu, batch hiệu dụng 8 -> ~180 bước/epoch; 1000 bước ~ 5-6 epoch.
   # Khi train thật trên GPU mạnh: effective_batch_size 32, warmup 500, max_steps 4000, eval/save 500
@@ -53,20 +53,20 @@ training:
   #       gradient_checkpointing thì chia đôi), tối đa bằng effective_batch_size.
   #       DirectML và CPU dùng 4.  Ghi số cụ thể để tự chọn (vd bị hết VRAM thì giảm).
   per_device_train_batch_size: auto
-  per_device_eval_batch_size: auto       # auto = bằng batch train
-  gradient_accumulation_steps: auto      # auto = effective_batch_size / batch
+  per_device_eval_batch_size: auto # auto = bằng batch train
+  gradient_accumulation_steps: auto # auto = effective_batch_size / batch
   learning_rate: 1.0e-5
   warmup_steps: 100
-  max_steps: 2000          # TỔNG số bước của run này (run mới -> đếm lại từ 0)
+  max_steps: 4000 # TỔNG số bước của run này (run mới -> đếm lại từ 0)
   eval_steps: 200
   save_steps: 200
   logging_steps: 25
   save_total_limit: 3
   gradient_checkpointing: true
-  fp16: auto               # auto = bật khi có CUDA (chỉ có tác dụng trên CUDA)
+  fp16: auto # auto = bật khi có CUDA (chỉ có tác dụng trên CUDA)
   seed: 42
   push_to_hub: false
-  hub_model_id: null       # vd: "your-name/speecht5-vi"
+  hub_model_id: null # vd: "your-name/speecht5-vi"
 
 sync:
   # Đồng bộ run qua repo PRIVATE trên Hugging Face Hub để train luân phiên nhiều máy.
@@ -74,8 +74,11 @@ sync:
   # train dừng (xong / Ctrl+C): tự đẩy checkpoint mới nhất + best + final + data/processed.
   # Tắt một lần: .venv/Scripts/python.exe scripts/train.py --no-sync
   enabled: true
-  repo_id: null            # null = <tài khoản HF>/tts-train-sync
+  repo_id: null # null = <tài khoản HF>/tts-train-sync
+  # Đẩy cả trong lúc train, mỗi khi đã train thêm >= N bước (0 = chỉ đẩy khi train dừng).
+  # Dùng cho Colab/Kaggle, nơi phiên có thể bị ngắt bất cứ lúc nào. Ghi đè bằng --push-every N.
+  push_every_steps: 0
 
 inference:
-  model_dir: null          # null = dùng models/finetuned/<run_name>/final
-  pause_seconds: 0.25      # khoảng lặng giữa các câu
+  model_dir: null # null = dùng models/finetuned/<run_name>/final
+  pause_seconds: 0.25 # khoảng lặng giữa các câu
