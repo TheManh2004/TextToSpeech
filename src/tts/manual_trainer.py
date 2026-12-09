@@ -79,7 +79,8 @@ def latest_checkpoint(out_dir: Path) -> Path | None:
 
 class ManualTrainer:
     def __init__(self, model, processor, train_ds, eval_ds, collator, t: dict, out_dir: Path, log_dir: Path, device,
-                 fp16: bool = False):
+                 fp16: bool = False, on_save=None):
+        self.on_save = on_save  # called with the step after each periodic checkpoint (e.g. push to the Hub)
         self.model, self.processor, self.collator = model, processor, collator
         self.t, self.out_dir, self.log_dir, self.device = t, Path(out_dir), Path(log_dir), device
         self.train_ds = train_ds
@@ -256,6 +257,8 @@ class ManualTrainer:
                             self._save(step, samples_seen, opt, sched, best)
                     elif not bench and step % t["save_steps"] == 0:
                         self._save(step, samples_seen, opt, sched, best)
+                    if self.on_save and self._saved_step == step and step < max_steps:
+                        self.on_save(step)  # the final save is pushed by the caller after train()
 
                     if step >= max_steps or stop.requested:
                         break

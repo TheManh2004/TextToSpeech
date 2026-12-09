@@ -34,7 +34,7 @@ def py_cmd() -> str:
     try:
         return exe.relative_to(ROOT).as_posix()
     except ValueError:
-        return ".venv/Scripts/python.exe"
+        return ".venv/Scripts/python.exe" if sys.platform == "win32" else "python"  # Colab/Kaggle: python
 
 
 def abspath(p) -> Path:

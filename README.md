@@ -138,6 +138,34 @@ Quy tắc:
 - Chạy `train.py` **không** có `--resume` mà run đã có checkpoint (ở máy này hoặc trên Hub) thì code dừng lại, tránh ghi đè.
   Muốn bắt đầu run mới thì đổi `training.run_name`.
 
+## Train trên Colab / Kaggle
+
+Dùng notebook [notebooks/train_cloud.ipynb](notebooks/train_cloud.ipynb), chạy được trên cả hai. Checkpoint đi qua cùng repo Hub
+`<tài khoản>/tts-train-sync`, nên run nào cũng train xen kẽ được giữa PC, laptop, Colab và Kaggle.
+
+1. **Máy nhà:** `git push` code và config (notebook clone từ GitHub, nhánh `BRANCH` trong notebook). Nếu run đang train ở máy nhà,
+   dừng nó và để code đẩy lên Hub trước (mục "Đổi máy").
+2. **Mở notebook:**
+   - Colab: *File → Open notebook → GitHub*, dán link repo. Chọn *Runtime → T4 GPU*. Thêm secret `HF_TOKEN` (🔑, bật *Notebook access*).
+   - Kaggle: *New Notebook → File → Import Notebook*. Chọn *Accelerator: GPU T4 x2* (không chọn P100), bật *Internet*,
+     rồi thêm secret `HF_TOKEN` (*Add-ons → Secrets*).
+3. Sửa `CONFIG` ở ô đầu, rồi chạy tất cả. Notebook tự cài thư viện, giữ nguyên torch có sẵn, rồi chạy
+   `train.py --resume --push-every 1000`: tải checkpoint từ Hub, train, và **cứ thêm ~1000 bước lại đẩy lên Hub một lần**.
+
+Vì sao cần `--push-every`: phiên Colab/Kaggle có thể bị ngắt bất cứ lúc nào, và khi đó code không kịp tự đẩy. Có cờ này,
+bạn chỉ mất tối đa khoảng N bước. Mỗi lần đẩy khoảng 1,7–3,4 GB, nên đừng đặt N quá nhỏ. Trên máy nhà có thể đặt mặc định
+bằng `sync.push_every_steps` trong config.
+
+Lưu ý:
+
+- **Giới hạn:** Colab miễn phí bị ngắt khi tab không hoạt động khoảng 90 phút, và tối đa khoảng 12 giờ một phiên. Kaggle cho 30 giờ GPU
+  mỗi tuần, tối đa 12 giờ mỗi phiên. Kaggle có chế độ *Save Version → Save & Run All*, chạy nền **không cần mở trình duyệt**:
+  phù hợp nhất để train lâu.
+- T4 có 16 GB, nên batch tự chọn là 8 × accum 1, cùng batch hiệu dụng với các máy kia. Checkpoint vẫn dùng chung được.
+- Mỗi lần đẩy để lại file cũ trong lịch sử repo Hub, nên dung lượng repo tăng dần. Nếu bị báo hết dung lượng, chạy trong Python:
+  `HfApi().super_squash_history("<tài khoản>/tts-train-sync")` để xoá lịch sử.
+- Chỉ để **một nơi** train một run tại một thời điểm.
+
 ## Đồng bộ qua Hugging Face Hub
 
 Git đồng bộ **code và config**. **Checkpoint, model và dữ liệu đã xử lý** được đồng bộ qua repo **private** `<tài khoản>/tts-train-sync`
@@ -173,7 +201,6 @@ trên mọi máy, nên số bước và learning rate khớp nhau và **không p
   accumulation tự tính lại để giữ nguyên batch hiệu dụng.
 - `.venv-dml` ghim `torch 2.4.1` + `torch-directml 0.2.5` (cùng bộ với Vin-project), và không có speechbrain.
   Vì vậy trên PC, `prepare_dataset.py` và `inference.py` chạy bằng `.venv`.
-- Ngoài 2 máy trên, có thể train trên **Google Colab / Kaggle** (GPU T4 miễn phí): chạy `pip install torch torchaudio -r requirements.txt`
-  rồi chạy các script như trên. `fp16: auto` sẽ tự bật.
+- Ngoài 2 máy trên, có thể train trên Google Colab / Kaggle: xem mục "Train trên Colab / Kaggle".
 - Dữ liệu càng sạch thì giọng càng tốt: một người nói, không nhạc nền, transcript khớp chính xác với audio.
 - SpeechT5 gốc được train bằng tiếng Anh. Với tiếng Việt, nên có từ 5 giờ dữ liệu và train từ 4000 bước trở lên.
