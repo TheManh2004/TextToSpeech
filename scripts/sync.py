@@ -1,8 +1,8 @@
 """Đồng bộ run hiện tại (training.run_name) với repo private trên Hugging Face Hub.
 
-    python scripts/sync.py status    # so sánh checkpoint trên máy này và trên Hub
-    python scripts/sync.py push      # đẩy checkpoint mới nhất + best + final + data/processed
-    python scripts/sync.py pull      # tải về (vd để inference bằng final, hoặc trước khi train tiếp)
+    .venv/Scripts/python.exe scripts/sync.py status    # so sánh checkpoint trên máy này và trên Hub
+    .venv/Scripts/python.exe scripts/sync.py push      # đẩy checkpoint mới nhất + best + final + data/processed
+    .venv/Scripts/python.exe scripts/sync.py pull      # tải về (vd để inference bằng final, hoặc trước khi train tiếp)
 
 train.py đã tự làm việc này (tải khi --resume, đẩy khi dừng). Script này dùng khi cần làm tay,
 vd đẩy checkpoint có sẵn từ trước, hoặc khi lần đẩy tự động bị lỗi mạng.
@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import tts  # noqa: F401,E402  (nạp .env)
 
-from tts.config import load_config
+from tts.config import load_config, py_cmd
 from tts.hub_sync import HubSync
 from tts.manual_trainer import checkpoint_step, latest_checkpoint
 
@@ -37,7 +37,7 @@ def main():
         sync.push(f"{sync.run}: step {local} (sync.py push)")
     elif args.action == "pull":
         if local > remote:
-            print("Máy này có checkpoint mới hơn Hub: không tải đè. Muốn đẩy lên thì chạy: python scripts/sync.py push")
+            print(f"Máy này có checkpoint mới hơn Hub: không tải đè. Muốn đẩy lên thì chạy: {py_cmd()} scripts/sync.py push")
             return
         sync.pull()
 

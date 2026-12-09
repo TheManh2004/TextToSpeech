@@ -1,7 +1,7 @@
 """Chuẩn bị dữ liệu: đọc audio + text, mở rộng tokenizer cho ký tự tiếng Việt,
 tính log-mel + speaker embedding, lưu vào data/processed/.
 
-    python scripts/prepare_dataset.py
+    .venv/Scripts/python.exe scripts/prepare_dataset.py
 """
 import argparse
 import io

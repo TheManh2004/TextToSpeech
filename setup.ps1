@@ -1,10 +1,10 @@
 ﻿# Tạo môi trường ảo và cài thư viện. Mặc định tự nhận GPU của máy:
-#   .\setup.ps1            -> tự nhận: GPU NVIDIA -> torch CUDA 12.4
+#   powershell -ExecutionPolicy Bypass -File setup.ps1            -> tự nhận: GPU NVIDIA -> torch CUDA (kho theo driver)
 #                                      GPU AMD    -> .venv (CPU) + .venv-dml (train bằng DirectML)
 #                                      không có  -> torch CPU
-#   .\setup.ps1 -Cuda      -> ép PyTorch bản CUDA 12.4 (máy có GPU NVIDIA)
-#   .\setup.ps1 -Cpu       -> ép PyTorch bản CPU
-#   .\setup.ps1 -DirectML  -> chỉ tạo môi trường RIÊNG .venv-dml: torch 2.4.1 + torch-directml (GPU AMD)
+#   powershell -ExecutionPolicy Bypass -File setup.ps1 -Cuda      -> ép PyTorch bản CUDA (kho cu1xx chọn theo driver)
+#   powershell -ExecutionPolicy Bypass -File setup.ps1 -Cpu       -> ép PyTorch bản CPU
+#   powershell -ExecutionPolicy Bypass -File setup.ps1 -DirectML  -> chỉ tạo môi trường RIÊNG .venv-dml: torch 2.4.1 + torch-directml (GPU AMD)
 #                             chỉ dùng để train; prepare_dataset/inference vẫn chạy bằng .venv
 param([switch]$Cuda, [switch]$Cpu, [switch]$DirectML)
 
@@ -28,6 +28,17 @@ function Install-Dml {
     & $py -c "import torch_directml as d; print('DirectML:', d.device_name(0))"
 }
 
+# Kho wheel CUDA mới nhất mà driver của máy chạy được. Mỗi kho chỉ có torch tới một phiên bản nhất định
+# (vd cu124 dừng ở torch 2.6), nên cần chọn kho mới nhất có thể.
+function Get-CudaWheel {
+    $line = (& nvidia-smi 2>$null) -match "CUDA (UMD )?Version" | Select-Object -First 1
+    if ($line -match "CUDA (UMD )?Version:\s*(\d+)\.(\d+)") {
+        $v = [int]$Matches[2] * 10 + [int]$Matches[3]
+        foreach ($w in @(132, 130, 128, 126)) { if ($v -ge $w) { return "cu$w" } }
+    }
+    return "cu124"
+}
+
 function Install-Main([bool]$useCuda) {
     if (-not (Test-Path .venv)) { python -m venv .venv }
     $py = ".\.venv\Scripts\python.exe"
@@ -40,8 +51,9 @@ function Install-Main([bool]$useCuda) {
         Write-Host "torch đang là bản $built, cần bản $want -> cài lại"
         & $py -m pip uninstall -y torch torchaudio
     }
-    $index = if ($useCuda) { "https://download.pytorch.org/whl/cu124" } else { "https://download.pytorch.org/whl/cpu" }
-    & $py -m pip install torch torchaudio --index-url $index
+    $flavor = if ($useCuda) { Get-CudaWheel } else { "cpu" }
+    Write-Host "Cài torch bản: $flavor"
+    & $py -m pip install torch torchaudio --index-url "https://download.pytorch.org/whl/$flavor"
     & $py -m pip install -r requirements.txt
 
     if (-not (Test-Path .env)) { Copy-Item .env.example .env }
@@ -59,7 +71,7 @@ switch ($gpu) {
     "amd" {
         Install-Main $false
         Install-Dml
-        Write-Host "`nTrain bằng GPU AMD: .\.venv-dml\Scripts\python.exe scripts\train.py"
+        Write-Host "`nTrain bằng GPU AMD (Git Bash): .venv-dml/Scripts/python.exe scripts/train.py"
     }
     default { Install-Main $false }
 }

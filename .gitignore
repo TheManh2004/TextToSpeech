@@ -5,6 +5,7 @@ __pycache__/
 
 data/raw/wavs/*
 data/processed/*
+data/processed_*/
 models/pretrained/*
 models/finetuned/*
 outputs/samples/*

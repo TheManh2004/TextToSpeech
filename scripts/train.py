@@ -1,14 +1,14 @@
 """Fine-tune SpeechT5.
 
-    python scripts/train.py                      # thiết bị theo training.device trong config
-    python scripts/train.py --resume             # tiếp tục từ checkpoint gần nhất (của máy nào cũng được)
-    python scripts/train.py --no-sync            # không tải/đẩy Hugging Face Hub lần này
-    python scripts/train.py --device cpu         # ép chạy CPU
-    .\\.venv-dml\\Scripts\\python.exe scripts/train.py --device dml   # GPU AMD qua DirectML
+    .venv/Scripts/python.exe scripts/train.py                      # thiết bị theo training.device trong config
+    .venv/Scripts/python.exe scripts/train.py --resume             # tiếp tục từ checkpoint gần nhất (của máy nào cũng được)
+    .venv/Scripts/python.exe scripts/train.py --no-sync            # không tải/đẩy Hugging Face Hub lần này
+    .venv/Scripts/python.exe scripts/train.py --device cpu         # ép chạy CPU
+    .venv-dml/Scripts/python.exe scripts/train.py --device dml       # GPU AMD qua DirectML
 
     # Đo tốc độ: chạy N bước, không eval/không lưu, in số giây/bước
-    python scripts/train.py --device cpu --bench 10
-    .\\.venv-dml\\Scripts\\python.exe scripts/train.py --device dml --bench 10
+    .venv/Scripts/python.exe scripts/train.py --device cpu --bench 10
+    .venv-dml/Scripts/python.exe scripts/train.py --device dml --bench 10
 
 Mọi thiết bị dùng chung một vòng train (src/tts/manual_trainer.py), nên checkpoint train
 dở trên máy này (vd PC, DirectML) resume được trên máy khác (vd laptop, CUDA).
@@ -33,6 +33,7 @@ from tts.config import (
     abspath,
     finetuned_run_dir,
     load_config,
+    py_cmd,
     resolve_batch_sizes,
     resolve_init_model,
     resolve_train_device,
@@ -49,7 +50,7 @@ def check_tokenizer_matches(processor, ck: Path):
     if saved != processor.tokenizer.get_vocab():
         raise SystemExit(
             f"Tokenizer trong data/processed khác tokenizer của {ck.name}.\n"
-            "Chạy lại: python scripts/prepare_dataset.py  (nó sẽ lấy tokenizer từ checkpoint của run này)."
+            f"Chạy lại: {py_cmd()} scripts/prepare_dataset.py  (nó sẽ lấy tokenizer từ checkpoint của run này)."
         )
 
 
@@ -88,7 +89,9 @@ def main():
             sync.pull(checkpoints=False)
 
     if not (processed / "dataset").is_dir():
-        raise SystemExit("Chưa có data/processed. Chạy: python scripts/prepare_dataset.py")
+        cfg_arg = f" --config {args.config}" if args.config else ""
+        raise SystemExit(f"Chưa có {cfg['data']['processed_dir']}. Chạy: {py_cmd()} scripts/prepare_dataset.py{cfg_arg}\n"
+                         "(prepare_dataset và train phải dùng cùng --config)")
     processor = SpeechT5Processor.from_pretrained(processed / "processor")
     ds = load_from_disk(str(processed / "dataset"))
     print(f"Dữ liệu: train={len(ds['train'])}, test={len(ds['test'])}")
@@ -119,13 +122,13 @@ def main():
         shutil.copy(processed / "speaker_embedding.npy", final / "speaker_embedding.npy")
         print(f"Đã lưu model: {final}")
     if trainer.stopped:
-        print(f"Đã dừng ở step {trainer.step}. Train tiếp (máy nào cũng được): python scripts/train.py --resume")
+        print(f"Đã dừng ở step {trainer.step}. Train tiếp (máy nào cũng được): {py_cmd()} scripts/train.py --resume")
 
     if sync:
         try:
             sync.push(f"{t['run_name']}: step {trainer.step}" + (" (dừng giữa chừng)" if trainer.stopped else ""))
         except Exception as e:  # noqa: BLE001  (network etc.: the checkpoint is safe on disk)
-            print(f"LỖI khi đẩy lên Hub: {e}\nThử lại sau bằng: python scripts/sync.py push")
+            print(f"LỖI khi đẩy lên Hub: {e}\nThử lại sau bằng: {py_cmd()} scripts/sync.py push")
 
     if t["push_to_hub"]:
         from huggingface_hub import HfApi

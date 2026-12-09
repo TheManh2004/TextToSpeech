@@ -1,0 +1,19 @@
+# Run riêng cho laptop (RTX 3050), độc lập với run speecht5_vi_v2 đang train trên PC.
+# Chỉ ghi các giá trị khác với train_config.yaml; mọi thứ còn lại lấy từ đó.
+#
+#   .venv/Scripts/python.exe scripts/prepare_dataset.py --config configs/train_laptop.yaml
+#   .venv/Scripts/python.exe scripts/train.py --config configs/train_laptop.yaml            # lần đầu
+#   .venv/Scripts/python.exe scripts/train.py --config configs/train_laptop.yaml --resume   # các lần sau
+#   .venv/Scripts/python.exe scripts/inference.py --config configs/train_laptop.yaml --text "Xin chào"
+extends: train_config.yaml
+
+model:
+  init_from: null            # laptop không có model v1 -> bắt đầu từ microsoft/speecht5_tts
+
+data:
+  # thư mục riêng: tokenizer của run này khác run v2 (v2 lấy tokenizer từ v1),
+  # nên không được dùng chung data/processed với run v2
+  processed_dir: data/processed_laptop
+
+training:
+  run_name: speecht5_vi_laptop   # thư mục riêng trên máy và trên Hub (<tài khoản>/tts-train-sync/speecht5_vi_laptop)

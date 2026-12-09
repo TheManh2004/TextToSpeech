@@ -1,4 +1,4 @@
-# Môi trường train bằng GPU AMD qua DirectML (.venv-dml). Cài bằng: .\setup.ps1 -DirectML
+# Môi trường train bằng GPU AMD qua DirectML (.venv-dml). Cài bằng (Git Bash): powershell -ExecutionPolicy Bypass -File setup.ps1 -DirectML
 # torch-directml ghim torch 2.4.1 -> cố định torch/torchaudio để pip không nâng cấp.
 # Không cài speechbrain (nó đòi torch mới hơn); prepare_dataset.py chạy bằng .venv thường.
 torch-directml==0.2.5.dev240914

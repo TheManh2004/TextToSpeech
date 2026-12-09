@@ -1,4 +1,4 @@
-"""Kiểm tra môi trường: python scripts/check_env.py"""
+"""Kiểm tra môi trường: .venv/Scripts/python.exe scripts/check_env.py"""
 import importlib
 import platform
 

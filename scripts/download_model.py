@@ -1,7 +1,7 @@
 """Tải model từ Hugging Face Hub về models/pretrained/.
 
-    python scripts/download_model.py
-    python scripts/download_model.py --extra facebook/mms-tts-vie
+    .venv/Scripts/python.exe scripts/download_model.py
+    .venv/Scripts/python.exe scripts/download_model.py --extra facebook/mms-tts-vie
 """
 import argparse
 import os

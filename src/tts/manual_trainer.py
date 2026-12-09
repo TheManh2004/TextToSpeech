@@ -99,7 +99,9 @@ class ManualTrainer:
                           collate_fn=self.collator, num_workers=0)
 
     def _forward(self, batch):
-        with torch.autocast("cuda", dtype=torch.float16, enabled=self.fp16):
+        if not self.fp16:  # CPU / DirectML: no autocast at all (autocast("cuda") warns without CUDA)
+            return self.model(**_to_device(batch, self.device)).loss
+        with torch.autocast("cuda", dtype=torch.float16):
             return self.model(**_to_device(batch, self.device)).loss
 
     def _make_optim(self, max_steps):

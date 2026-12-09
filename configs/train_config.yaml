@@ -72,7 +72,7 @@ sync:
   # Đồng bộ run qua repo PRIVATE trên Hugging Face Hub để train luân phiên nhiều máy.
   # Cần HF_TOKEN quyền WRITE trong .env.  train.py --resume: tự tải checkpoint mới hơn + data/processed;
   # train dừng (xong / Ctrl+C): tự đẩy checkpoint mới nhất + best + final + data/processed.
-  # Tắt một lần: python scripts/train.py --no-sync
+  # Tắt một lần: .venv/Scripts/python.exe scripts/train.py --no-sync
   enabled: true
   repo_id: null            # null = <tài khoản HF>/tts-train-sync
 

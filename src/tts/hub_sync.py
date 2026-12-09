@@ -16,7 +16,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .config import ROOT, abspath, finetuned_run_dir
+from .config import ROOT, abspath, finetuned_run_dir, py_cmd
 from .manual_trainer import STATE_FILE, checkpoint_step, latest_checkpoint
 
 _CK = re.compile(r"^checkpoint-(\d+)$")
@@ -112,7 +112,7 @@ class HubSync:
         if remote > checkpoint_step(latest):
             raise SystemExit(
                 f"Hub đã có checkpoint-{remote}, mới hơn máy này ({latest.name if latest else 'chưa có'}).\n"
-                "Không đẩy để tránh ghi đè. Chạy: python scripts/train.py --resume  (tự tải về rồi train tiếp)"
+                f"Không đẩy để tránh ghi đè. Chạy: {py_cmd()} scripts/train.py --resume  (tự tải về rồi train tiếp)"
             )
 
         keep = {latest.name} if latest else set()

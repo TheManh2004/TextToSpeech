@@ -2,133 +2,178 @@
 
 Fine-tune `microsoft/speecht5_tts` cho giọng/ngôn ngữ của bạn (có hỗ trợ tiếng Việt: tự thêm các ký tự có dấu vào tokenizer).
 
+Mọi lệnh trong README chạy bằng **Git Bash**, đứng ở thư mục gốc của project. Script luôn chạy bằng Python trong venv
+(`.venv/Scripts/python.exe` hoặc `.venv-dml/Scripts/python.exe`), **không** dùng `python` của hệ thống: Python hệ thống không có thư viện của project.
+
+## Hai máy, hai run
+
+| Máy        | GPU                        | Train bằng                                | Script khác (prepare, inference) | Batch tự chọn | Tốc độ đo được              |
+| ---------- | -------------------------- | ----------------------------------------- | -------------------------------- | ------------- | --------------------------- |
+| **PC**     | AMD RX 580 (không có CUDA) | `.venv-dml/Scripts/python.exe` (DirectML) | `.venv/Scripts/python.exe` (CPU) | 4 × 2         | ~4,7 giây/bước (CPU: ~17,5) |
+| **Laptop** | NVIDIA RTX 3050 4 GB       | `.venv/Scripts/python.exe` (CUDA, fp16)   | `.venv/Scripts/python.exe`       | 2 × 4         | ~1,0 giây/bước              |
+
+| Run                  | Config                                 | Bắt đầu từ                                      | Dữ liệu đã xử lý        |
+| -------------------- | -------------------------------------- | ----------------------------------------------- | ----------------------- |
+| `speecht5_vi_v2`     | `configs/train_config.yaml` (mặc định) | model v1 (`models/finetuned/speecht5_vi/final`) | `data/processed`        |
+| `speecht5_vi_laptop` | `configs/train_laptop.yaml`            | model gốc `microsoft/speecht5_tts`              | `data/processed_laptop` |
+
+Hai run độc lập với nhau. **Run nào cũng train tiếp được trên máy nào cũng được**, qua đồng bộ Hugging Face Hub (xem mục "Đổi máy").
+Script nào cũng nhận `--config`. Không có `--config` thì dùng `configs/train_config.yaml` (run v2).
+
 ## Cấu trúc thư mục
 
 ```
 TextToSpeech/
-├── configs/train_config.yaml   # toàn bộ cấu hình: model, dữ liệu, tham số train
+├── configs/
+│   ├── train_config.yaml       # cấu hình chính: model, dữ liệu, tham số train, sync (run v2)
+│   └── train_laptop.yaml       # run laptop: kế thừa train_config.yaml (extends:), chỉ ghi đè vài giá trị
 ├── data/
-│   ├── raw/                    # dữ liệu gốc của bạn: wavs/ + metadata.csv
-│   └── processed/              # dataset đã xử lý + processor (tokenizer đã mở rộng)
+│   ├── raw/                    # dữ liệu gốc của bạn (khi data.source: local): wavs/ + metadata.csv
+│   ├── processed/              # dataset đã xử lý + tokenizer + speaker embedding của run v2
+│   └── processed_laptop/       # như trên, của run laptop
 ├── models/
 │   ├── pretrained/             # model tải từ Hugging Face
-│   └── finetuned/<run_name>/   # checkpoint + final/
+│   └── finetuned/<run_name>/   # checkpoint-N/ + final/ + best.json
 ├── outputs/samples/            # audio sinh ra
 ├── logs/                       # tensorboard
-├── notebooks/                  # thử nghiệm
 ├── scripts/
 │   ├── check_env.py            # kiểm tra môi trường
-│   ├── download_model.py       # 1. tải model
-│   ├── prepare_dataset.py      # 2. tiền xử lý dữ liệu
-│   ├── train.py                # 3. fine-tune
-│   └── inference.py            # 4. sinh giọng nói
-├── src/tts/                    # code dùng chung (config, text, collator, speaker...)
-├── requirements.txt
+│   ├── download_model.py       # tải model về máy (không bắt buộc)
+│   ├── prepare_dataset.py      # tiền xử lý dữ liệu
+│   ├── train.py                # fine-tune
+│   ├── inference.py            # sinh giọng nói
+│   └── sync.py                 # đồng bộ checkpoint với Hugging Face Hub (làm tay)
+├── src/tts/                    # code dùng chung (config, trainer, hub_sync, text, collator, speaker...)
+├── requirements.txt            # cho .venv
+├── requirements-dml.txt        # cho .venv-dml (DirectML)
 └── setup.ps1
 ```
 
-## Cài đặt
+## Cài đặt (làm một lần trên mỗi máy)
 
-```powershell
-.\setup.ps1          # tự nhận GPU: NVIDIA -> torch CUDA; AMD -> .venv (CPU) + .venv-dml; không có -> CPU
-.\setup.ps1 -Cuda    # ép bản CUDA   (-Cpu: ép bản CPU, -DirectML: chỉ tạo .venv-dml)
-.\.venv\Scripts\Activate.ps1
+```bash
+git clone https://github.com/TheManh2004/TextToSpeech.git && cd TextToSpeech
+powershell -ExecutionPolicy Bypass -File setup.ps1      # tự nhận GPU và cài môi trường phù hợp
 ```
 
-Nếu `.venv` đã có torch sai bản (vd bản CPU trên máy có GPU NVIDIA), chạy lại `.\setup.ps1`: script sẽ gỡ bản sai và cài lại bản đúng.
+`setup.ps1` tự nhận GPU:
 
-Batch size tự chọn theo máy (`per_device_train_batch_size: auto`): với CUDA thì chọn theo VRAM, còn `gradient_accumulation_steps`
-tự tính để batch hiệu dụng luôn bằng `effective_batch_size`. Nhờ vậy kết quả train giống nhau trên mọi máy, chỉ khác tốc độ.
-Dòng `Batch: ...` khi bắt đầu train cho biết giá trị đã chọn.
+- **PC (AMD):** tạo `.venv` (torch CPU) và `.venv-dml` (torch 2.4.1 + torch-directml 0.2.5, chỉ dùng để train).
+- **Laptop (NVIDIA):** tạo `.venv` với torch CUDA, chọn kho mới nhất mà driver chạy được (vd `cu132`). Máy có cả GPU NVIDIA và GPU tích hợp AMD thì script ưu tiên NVIDIA.
+- Nếu `.venv` đã có torch sai bản (vd bản CPU trên máy có NVIDIA), chạy lại `setup.ps1`: script gỡ bản sai rồi cài bản đúng.
+- Muốn ép kiểu cài: thêm `-Cuda`, `-Cpu` hoặc `-DirectML` vào cuối lệnh.
 
-Điền `HF_TOKEN` vào `.env` nếu cần tải model/dataset private hoặc push model lên Hub.
+Sau đó điền vào `.env` một `HF_TOKEN` có quyền **write** (https://huggingface.co/settings/tokens). Token này **bắt buộc** khi bật
+đồng bộ Hub (`sync.enabled: true`, mặc định).
 
-## Quy trình
+## Lệnh trên PC (RX 580)
 
-```powershell
-python scripts/download_model.py                 # 1. tải model về models/pretrained/
-# 2. chép dữ liệu vào data/raw/ (xem data/raw/README.md)
-python scripts/prepare_dataset.py                # 3. tiền xử lý dữ liệu
-python scripts/train.py                          # 4. train (--resume để train tiếp)
-tensorboard --logdir logs                        #    theo dõi loss
-python scripts/inference.py --text "Xin chào, tôi là trợ lý ảo."
-python scripts/inference.py --text "..." --speaker-wav path\to\giong_mau.wav
+```bash
+git pull                                                                              # lấy code mới trước khi train
+
+# --- run v2 ---
+.venv-dml/Scripts/python.exe scripts/train.py --resume                                # train tiếp (tự tải từ Hub nếu Hub mới hơn)
+.venv-dml/Scripts/python.exe scripts/train.py --device dml --bench 10                 # đo tốc độ 10 bước (không lưu)
+
+# --- run laptop (train tiếp trên PC) ---
+.venv-dml/Scripts/python.exe scripts/train.py --config configs/train_laptop.yaml --resume
+
+# --- chuẩn bị dữ liệu (chỉ khi bắt đầu run mới; .venv-dml không có speechbrain nên phải dùng .venv) ---
+.venv/Scripts/python.exe scripts/prepare_dataset.py
+.venv/Scripts/python.exe scripts/prepare_dataset.py --config configs/train_laptop.yaml
+
+# --- nghe thử (chạy trên CPU) ---
+.venv/Scripts/python.exe scripts/inference.py --text "Xin chào, tôi là trợ lý ảo."
+.venv/Scripts/python.exe scripts/sync.py pull --config configs/train_laptop.yaml      # lấy final/ của run laptop về trước
+.venv/Scripts/python.exe scripts/inference.py --config configs/train_laptop.yaml --text "Xin chào, tôi là trợ lý ảo."
+
+# --- đồng bộ tay ---
+.venv/Scripts/python.exe scripts/sync.py status                                       # thêm --config ... cho run laptop
+.venv/Scripts/python.exe scripts/sync.py push
 ```
+
+## Lệnh trên laptop (RTX 3050)
+
+```bash
+git pull                                                                              # lấy code mới trước khi train
+
+# --- run laptop ---
+.venv/Scripts/python.exe scripts/prepare_dataset.py --config configs/train_laptop.yaml   # chỉ lần đầu (hoặc lấy từ Hub bằng --resume)
+.venv/Scripts/python.exe scripts/train.py --config configs/train_laptop.yaml             # lần đầu
+.venv/Scripts/python.exe scripts/train.py --config configs/train_laptop.yaml --resume    # các lần sau
+.venv/Scripts/python.exe scripts/train.py --config configs/train_laptop.yaml --device cuda --bench 10   # đo tốc độ
+
+# --- run v2 (train tiếp trên laptop, sau khi PC đã đẩy checkpoint lên Hub) ---
+.venv/Scripts/python.exe scripts/train.py --resume
+
+# --- nghe thử (chạy trên GPU) ---
+.venv/Scripts/python.exe scripts/inference.py --config configs/train_laptop.yaml --text "Xin chào, tôi là trợ lý ảo."
+.venv/Scripts/python.exe scripts/inference.py --text "Xin chào."                     # run v2: cần final/ (sync.py pull trước)
+
+# --- đồng bộ tay ---
+.venv/Scripts/python.exe scripts/sync.py status --config configs/train_laptop.yaml
+.venv/Scripts/python.exe scripts/sync.py push --config configs/train_laptop.yaml
+```
+
+Chung cho cả hai máy:
+
+- `prepare_dataset.py` và `train.py` **phải dùng cùng `--config`**. Nếu lệch, dữ liệu sẽ bị ghi vào thư mục của run khác.
+- File audio sinh ra nằm trong `outputs/samples/`. Đặt tên khác bằng `--out duong/dan.wav`. Muốn đổi giọng thì thêm `--speaker-wav giong_mau.wav`.
+- Theo dõi loss: `.venv/Scripts/tensorboard.exe --logdir logs`.
+
+## Đổi máy (train tiếp run đang dở ở máy kia)
+
+1. **Máy đang train:** nhấn `Ctrl+C` **một lần**, rồi đợi đến khi thấy dòng `Đã đồng bộ: https://huggingface.co/...` thì mới đóng terminal.
+   Code lưu checkpoint tại bước hiện tại rồi tự đẩy lên Hub. Nếu đã sửa code hay config, nhớ `git commit` và `git push`.
+2. **Máy kia:** `git pull`, rồi chạy lệnh train của máy đó với **cùng `--config`** và thêm `--resume`.
+   Code thấy Hub có checkpoint mới hơn thì tự tải checkpoint và dữ liệu đã xử lý về, rồi train tiếp đúng mẫu dữ liệu nơi máy trước dừng.
+
+Code tự đẩy lên Hub khi train **dừng bình thường**: nhấn Ctrl+C một lần, hoặc train xong `max_steps`. Trong lúc train, cứ 200 bước
+checkpoint được lưu **trên máy**, không đẩy lên Hub. Các trường hợp **không** tự đẩy: nhấn Ctrl+C lần hai, đóng terminal, tắt máy,
+crash, mất mạng, hoặc chạy với `--no-sync` / `--bench`. Khi đó, đẩy checkpoint gần nhất lên bằng `scripts/sync.py push` (cùng `--config`).
+
+Quy tắc:
+
+- Mỗi lần chỉ để **một máy** train một run. Code không cho đẩy nếu Hub đã có checkpoint mới hơn máy hiện tại.
+- Chạy `train.py` **không** có `--resume` mà run đã có checkpoint (ở máy này hoặc trên Hub) thì code dừng lại, tránh ghi đè.
+  Muốn bắt đầu run mới thì đổi `training.run_name`.
+
+## Đồng bộ qua Hugging Face Hub
+
+Git đồng bộ **code và config**. **Checkpoint, model và dữ liệu đã xử lý** được đồng bộ qua repo **private** `<tài khoản>/tts-train-sync`
+(đổi tên ở `sync.repo_id`, tắt hẳn bằng `sync.enabled: false`). Mỗi run có một thư mục riêng trên Hub:
+
+| Thư mục trên Hub      | Nội dung                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `<run>/checkpoint-N/` | chỉ giữ checkpoint **mới nhất** và checkpoint **best** (mỗi cái khoảng 1,7 GB: trọng số, optimizer, vị trí dữ liệu) |
+| `<run>/final/`        | model để inference (bằng checkpoint best)                                                                           |
+| `<run>/processed/`    | dữ liệu đã xử lý của run: dataset, tokenizer, speaker embedding                                                     |
+
+**Dữ liệu:** dữ liệu gốc lấy từ Hub (`data.source: hub`, 3000 mẫu đầu của `awghuku/infore25`), nên không cần đồng bộ.
+Dữ liệu đã xử lý được đồng bộ **theo từng run**, nên máy kia không cần chạy `prepare_dataset.py`, và tokenizer luôn khớp với checkpoint.
+Nếu tokenizer trên máy khác với tokenizer của checkpoint, `--resume` dừng lại và báo lỗi, thay vì âm thầm train sai.
+
+Thiết bị (`training.device: auto`) và batch size (`auto`) tự chọn theo máy. Batch hiệu dụng (`effective_batch_size: 8`) giống nhau
+trên mọi máy, nên số bước và learning rate khớp nhau và **không phải sửa config theo từng máy**. Mọi thiết bị dùng chung vòng train
+`src/tts/manual_trainer.py`, nên checkpoint của máy này dùng được ở máy kia.
 
 ## Train nhiều lần
 
 `max_steps` là **tổng số bước muốn đạt**, không phải số bước train thêm.
 
-| Tình huống | Làm gì |
-|---|---|
-| Đang train, muốn nghỉ rồi mai làm tiếp | Nhấn `Ctrl+C`: checkpoint được lưu tại bước hiện tại và đẩy lên Hub. Hôm sau chạy `python scripts/train.py --resume`. Không sửa config hay dữ liệu ở giữa hai lần. |
-| Đã train xong, muốn train thêm trên **cùng dữ liệu** | Tăng `max_steps` (vd 300 → 600) rồi chạy `python scripts/train.py --resume`. |
-| Muốn train với **dữ liệu mới hoặc nhiều hơn** | 1. Đặt `model.init_from: models/finetuned/<run cũ>/final` (nếu thư mục này không có, vd máy vừa clone, thì tự train từ model gốc). 2. Đổi `training.run_name` sang tên mới (vd `speecht5_vi_v2`) để giữ lại model cũ. 3. Sửa phần `data` (vd `max_samples: 1000`). 4. Chạy `prepare_dataset.py` rồi `train.py` (**không** dùng `--resume`). |
+| Tình huống                                           | Làm gì                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Đang train, muốn nghỉ rồi làm tiếp                   | Nhấn `Ctrl+C` một lần (checkpoint được lưu và đẩy lên Hub). Lần sau chạy lệnh train của máy đó với `--resume`. Không sửa config hay dữ liệu ở giữa hai lần.                                                                                                                                                                                                                                            |
+| Đã train xong, muốn train thêm trên **cùng dữ liệu** | Tăng `max_steps` (vd 2000 → 4000) trong config của run đó, rồi chạy lệnh train với `--resume`.                                                                                                                                                                                                                                                                                                         |
+| Muốn train với **dữ liệu mới hoặc nhiều hơn**        | 1. Đặt `model.init_from: models/finetuned/<run cũ>/final`, hoặc `null` để bắt đầu từ model gốc. 2. Đổi `training.run_name` sang tên mới để giữ lại run cũ, cả trên máy lẫn trên Hub. 3. Sửa phần `data` (vd `max_samples`). 4. Chạy `prepare_dataset.py` rồi `train.py` (**không** dùng `--resume`). Nên tạo một file config mới kế thừa bằng `extends: train_config.yaml`, giống `train_laptop.yaml`. |
 
-## Train bằng GPU AMD (DirectML) hoặc CPU
+## Lưu ý
 
-Chọn thiết bị bằng `training.device` trong config (`auto | cpu | cuda | dml`) hoặc tham số `--device`.
-
-```powershell
-.\setup.ps1 -DirectML                                                   # tạo .venv-dml (một lần)
-.\.venv-dml\Scripts\python.exe scripts\train.py --device dml            # train trên GPU AMD
-.\.venv\Scripts\python.exe scripts\train.py --device cpu                # train trên CPU
-# So sánh tốc độ: chạy N bước, không eval/không lưu
-.\.venv\Scripts\python.exe scripts\train.py --device cpu --bench 10
-.\.venv-dml\Scripts\python.exe scripts\train.py --device dml --bench 10
-```
-
-- `.venv-dml` ghim `torch 2.4.1` + `torch-directml 0.2.5` (cùng bộ với Vin-project). Môi trường này chỉ dùng để train.
-  `prepare_dataset.py` và `inference.py` vẫn chạy bằng `.venv`.
-- Mọi thiết bị (CPU, CUDA, DirectML) dùng chung vòng train `src/tts/manual_trainer.py` (HF Trainer không chạy
-  được trên DirectML), nên checkpoint **dùng chung được giữa các máy**: xem phần "Train luân phiên trên 2 máy".
-- Máy có cả GPU NVIDIA và GPU tích hợp AMD (laptop): `setup.ps1` ưu tiên NVIDIA.
-- Đã đo trên RX 580 (batch 4 × 2): DML khoảng **4,7 giây/bước**, CPU khoảng **17,5 giây/bước**.
-
-## Train luân phiên trên 2 máy (vd PC RX 580 ↔ laptop RTX 3050)
-
-Git đồng bộ **code và config**. **Checkpoint, model và dữ liệu đã xử lý** được đồng bộ qua một repo **private**
-trên Hugging Face Hub (`<tài khoản>/tts-train-sync`, cấu hình ở mục `sync` trong config). Mỗi máy cần `HF_TOKEN` có quyền **write** trong `.env`.
-
-```powershell
-python scripts/train.py --resume     # Hub có checkpoint mới hơn -> tự tải về rồi train tiếp
-# ... Ctrl+C bất cứ lúc nào: lưu checkpoint tại bước hiện tại rồi tự đẩy lên Hub
-python scripts/sync.py status        # xem checkpoint mới nhất ở máy này và trên Hub
-python scripts/sync.py push          # đẩy tay (vd lần đẩy tự động bị lỗi mạng)
-python scripts/sync.py pull          # tải tay (vd chỉ để inference bằng final/)
-```
-
-Trên Hub, mỗi `run_name` có một thư mục riêng:
-
-| Thư mục | Nội dung |
-|---|---|
-| `<run>/checkpoint-N/` | checkpoint **mới nhất** và checkpoint **best** (mỗi cái khoảng 1,7 GB, gồm trọng số, optimizer và vị trí dữ liệu) |
-| `<run>/final/` | model để inference (bằng checkpoint best) |
-| `<run>/processed/` | `data/processed` của run: dataset, tokenizer, speaker embedding |
-
-**Dữ liệu:** dữ liệu gốc lấy từ Hub (`data.source: hub`), nên không cần đồng bộ. `data/processed` được đồng bộ **theo từng run**,
-nên máy kia không cần chạy `prepare_dataset.py` và tokenizer luôn khớp với checkpoint. Khi đổi dữ liệu thì đổi `run_name`,
-để run cũ trên Hub không bị ghi đè. Nếu dùng `data.source: local` (file wav của bạn), thư mục `data/raw` chỉ có ở máy đã chép vào;
-máy kia không cần nó khi train tiếp, vì `processed` đã có trên Hub.
-
-Thiết bị và batch size đều để `auto`, còn batch hiệu dụng giống nhau, nên **không phải sửa config theo từng máy**.
-Train tiếp đúng mẫu dữ liệu nơi máy trước dừng, kể cả khi batch size khác nhau.
-
-Quy tắc:
-- Mỗi lần chỉ để **một máy** train một run. Code sẽ không cho đẩy nếu Hub đã có checkpoint mới hơn máy hiện tại.
-- Chạy `train.py` **không** có `--resume` mà run đã có checkpoint (ở máy này hoặc trên Hub) thì code dừng lại, tránh ghi đè. Muốn train run mới thì đổi `run_name`.
-- Tắt đồng bộ cho một lần chạy: thêm `--no-sync`.
-
-## Lưu ý về phần cứng
-
-Máy này dùng GPU AMD RX 580: không có CUDA. Dùng DirectML như trên, hoặc CPU (chậm). Khi train dài, có thể dùng:
-
-- **Google Colab / Kaggle** (GPU T4 miễn phí): upload cả thư mục, chạy `pip install torch torchaudio -r requirements.txt`, rồi chạy các script như trên. `fp16: auto` sẽ tự bật.
-- Batch tự chọn theo VRAM (`auto`). Nếu vẫn bị hết VRAM, ghi số cụ thể nhỏ hơn cho `per_device_train_batch_size`
-  (accumulation vẫn tự tính lại để giữ nguyên batch hiệu dụng).
-
-## Mẹo
-
-- Muốn đổi model hoặc dataset, chỉ cần sửa `configs/train_config.yaml`.
+- Batch tự chọn theo VRAM. Nếu bị hết VRAM (`CUDA out of memory`), ghi số cụ thể nhỏ hơn cho `per_device_train_batch_size`;
+  accumulation tự tính lại để giữ nguyên batch hiệu dụng.
+- `.venv-dml` ghim `torch 2.4.1` + `torch-directml 0.2.5` (cùng bộ với Vin-project), và không có speechbrain.
+  Vì vậy trên PC, `prepare_dataset.py` và `inference.py` chạy bằng `.venv`.
+- Ngoài 2 máy trên, có thể train trên **Google Colab / Kaggle** (GPU T4 miễn phí): chạy `pip install torch torchaudio -r requirements.txt`
+  rồi chạy các script như trên. `fp16: auto` sẽ tự bật.
 - Dữ liệu càng sạch thì giọng càng tốt: một người nói, không nhạc nền, transcript khớp chính xác với audio.
 - SpeechT5 gốc được train bằng tiếng Anh. Với tiếng Việt, nên có từ 5 giờ dữ liệu và train từ 4000 bước trở lên.

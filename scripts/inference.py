@@ -1,8 +1,8 @@
 """Sinh giọng nói từ văn bản.
 
-    python scripts/inference.py --text "Xin chào, đây là giọng nói tổng hợp."
-    python scripts/inference.py --text "..." --speaker-wav data/raw/wavs/0001.wav
-    python scripts/inference.py --text "Hello world" --model microsoft/speecht5_tts --speaker-wav ref.wav
+    .venv/Scripts/python.exe scripts/inference.py --text "Xin chào, đây là giọng nói tổng hợp."
+    .venv/Scripts/python.exe scripts/inference.py --text "..." --speaker-wav data/raw/wavs/0001.wav
+    .venv/Scripts/python.exe scripts/inference.py --text "Hello world" --model microsoft/speecht5_tts --speaker-wav ref.wav
 """
 import argparse
 import sys

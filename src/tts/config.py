@@ -6,10 +6,35 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / "configs" / "train_config.yaml"
 
 
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
 def load_config(path=None) -> dict:
+    """Load a YAML config. `extends: other.yaml` (relative to this file) loads that one first and
+    overrides only the keys given here."""
     path = Path(path) if path else DEFAULT_CONFIG
+    if not path.is_absolute() and not path.exists():
+        path = ROOT / path
     with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f) or {}
+    parent = cfg.pop("extends", None)
+    return _merge(load_config(path.parent / parent), cfg) if parent else cfg
+
+
+def py_cmd() -> str:
+    """The interpreter running now, as a Git Bash command (e.g. .venv-dml/Scripts/python.exe),
+    so the hints printed by the scripts can be pasted as they are."""
+    import sys
+
+    exe = Path(sys.executable)
+    try:
+        return exe.relative_to(ROOT).as_posix()
+    except ValueError:
+        return ".venv/Scripts/python.exe"
 
 
 def abspath(p) -> Path:
@@ -37,7 +62,7 @@ def finetuned_run_dir(cfg: dict) -> Path:
 def get_device() -> str:
     import torch
 
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    return "cuda:0" if torch.cuda.is_available() else "cpu"  # SpeechBrain wants an index: "cuda" warns
 
 
 def has_directml() -> bool:
@@ -62,7 +87,7 @@ def resolve_train_device(name: str | None) -> tuple[str, object]:
         if not has_directml():
             raise SystemExit(
                 "Chưa cài torch-directml. Chạy bằng môi trường .venv-dml:\n"
-                "  .\\.venv-dml\\Scripts\\python.exe scripts\\train.py --device dml"
+                "  .venv-dml/Scripts/python.exe scripts/train.py --device dml"
             )
         import torch_directml
 
