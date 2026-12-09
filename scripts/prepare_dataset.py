@@ -17,7 +17,16 @@ import soundfile as sf
 from datasets import Dataset
 from transformers import SpeechT5Processor
 
-from tts.config import abspath, get_device, load_config, local_model_dir, resolve_model
+from tts.config import (
+    abspath,
+    finetuned_run_dir,
+    get_device,
+    load_config,
+    local_model_dir,
+    resolve_init_model,
+    resolve_model,
+)
+from tts.manual_trainer import latest_checkpoint
 from tts.speaker import SpeakerEncoder
 from tts.text import find_missing_chars, normalize_text
 
@@ -101,9 +110,10 @@ def main():
         sys.exit("Không có dữ liệu. Xem data/raw/README.md")
 
     # 1) Tokenizer: thêm các ký tự chưa có (ă, â, ê, ô, ơ, ư, đ, dấu thanh...)
-    # init_from: reuse the fine-tuned tokenizer so existing token ids stay the same
-    init_from = cfg["model"].get("init_from")
-    src = str(abspath(init_from)) if init_from else resolve_model(cfg, cfg["model"]["pretrained"])
+    # Reuse an existing fine-tuned tokenizer so token ids stay the same. A checkpoint of this
+    # run comes first: it may have been trained on another machine and copied here to resume.
+    ck = latest_checkpoint(finetuned_run_dir(cfg))
+    src = str(ck) if ck else resolve_init_model(cfg)
     print(f"Tokenizer từ: {src}")
     processor = SpeechT5Processor.from_pretrained(src)
     missing = find_missing_chars(processor.tokenizer, (r["text"] for r in records))

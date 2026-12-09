@@ -72,3 +72,67 @@ def resolve_train_device(name: str | None) -> tuple[str, object]:
     if name not in ("cpu", "cuda"):
         raise SystemExit(f"device không hợp lệ: {name} (auto | cpu | cuda | dml)")
     return name, torch.device(name)
+
+
+# CUDA batch size by VRAM (GB), measured for SpeechT5 with gradient checkpointing and
+# audio <= 15 s. Halved when gradient checkpointing is off.
+_CUDA_BATCH_BY_VRAM = ((6, 2), (10, 4), (20, 8), (40, 16))
+_DEFAULT_BATCH = {"cpu": 4, "dml": 4}  # DirectML does not report VRAM; 4 fits an 8 GB RX 580
+
+
+def _auto_batch(kind: str, gradient_checkpointing: bool) -> tuple[int, str]:
+    if kind != "cuda":
+        return _DEFAULT_BATCH[kind], kind
+    import torch
+
+    props = torch.cuda.get_device_properties(0)
+    gb = props.total_memory / 1024**3
+    batch = next((b for limit, b in _CUDA_BATCH_BY_VRAM if gb < limit), 32)
+    if not gradient_checkpointing:
+        batch = max(1, batch // 2)
+    return batch, f"{props.name}, {gb:.1f} GB VRAM"
+
+
+def resolve_batch_sizes(t: dict, kind: str) -> dict:
+    """Replace 'auto' batch settings in the training config with numbers for this machine.
+
+    per_device_train_batch_size: auto -> picked from the device (VRAM on CUDA), capped at
+        effective_batch_size so the effective batch stays the same on every machine.
+    gradient_accumulation_steps: auto -> effective_batch_size // batch size.
+    per_device_eval_batch_size: auto -> same as the train batch size.
+    Numbers given in the config are kept as they are.
+    """
+    t = dict(t)
+    effective = int(t.get("effective_batch_size") or 8)
+    note = "config"
+    if str(t["per_device_train_batch_size"]).lower() == "auto":
+        batch, source = _auto_batch(kind, bool(t.get("gradient_checkpointing")))
+        t["per_device_train_batch_size"] = max(1, min(batch, effective))
+        note = f"auto theo {source}"
+    batch = int(t["per_device_train_batch_size"])
+    if str(t["gradient_accumulation_steps"]).lower() == "auto":
+        t["gradient_accumulation_steps"] = max(1, effective // batch)
+    if str(t["per_device_eval_batch_size"]).lower() == "auto":
+        t["per_device_eval_batch_size"] = batch
+    t["per_device_train_batch_size"] = batch
+    t["gradient_accumulation_steps"] = int(t["gradient_accumulation_steps"])
+    t["per_device_eval_batch_size"] = int(t["per_device_eval_batch_size"])
+    print(f"Batch: {batch} x accum {t['gradient_accumulation_steps']} "
+          f"= {batch * t['gradient_accumulation_steps']} (eval batch {t['per_device_eval_batch_size']}) [{note}]")
+    return t
+
+
+def resolve_init_model(cfg: dict) -> str:
+    """Model to start training from: model.init_from if that folder exists, else the pretrained model.
+
+    models/finetuned/ is not in git, so a fresh clone falls back to the pretrained model
+    instead of crashing.
+    """
+    init_from = cfg["model"].get("init_from")
+    if init_from:
+        p = abspath(init_from)
+        if p.is_dir() and any(p.iterdir()):
+            return str(p)
+        print(f"CẢNH BÁO: không thấy model.init_from = {init_from} (thư mục models/finetuned không có trong git).\n"
+              f"          Train từ model gốc {cfg['model']['pretrained']} thay thế.")
+    return resolve_model(cfg, cfg["model"]["pretrained"])

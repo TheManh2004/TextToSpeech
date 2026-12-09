@@ -1,13 +1,20 @@
 """Fine-tune SpeechT5.
 
     python scripts/train.py                      # thiết bị theo training.device trong config
-    python scripts/train.py --resume             # tiếp tục từ checkpoint gần nhất
-    python scripts/train.py --device cpu         # ép chạy CPU  (HF Seq2SeqTrainer)
+    python scripts/train.py --resume             # tiếp tục từ checkpoint gần nhất (của máy nào cũng được)
+    python scripts/train.py --no-sync            # không tải/đẩy Hugging Face Hub lần này
+    python scripts/train.py --device cpu         # ép chạy CPU
     .\\.venv-dml\\Scripts\\python.exe scripts/train.py --device dml   # GPU AMD qua DirectML
 
     # Đo tốc độ: chạy N bước, không eval/không lưu, in số giây/bước
     python scripts/train.py --device cpu --bench 10
     .\\.venv-dml\\Scripts\\python.exe scripts/train.py --device dml --bench 10
+
+Mọi thiết bị dùng chung một vòng train (src/tts/manual_trainer.py), nên checkpoint train
+dở trên máy này (vd PC, DirectML) resume được trên máy khác (vd laptop, CUDA).
+
+sync.enabled: true -> khi --resume, tự tải checkpoint mới hơn + data/processed từ Hub;
+khi train dừng (xong hoặc Ctrl+C), tự đẩy checkpoint + final + data/processed lên Hub.
 """
 import argparse
 import shutil
@@ -19,85 +26,31 @@ import tts  # noqa: F401,E402  (nạp .env, đặt HF cache vào .cache/)
 
 import torch
 from datasets import load_from_disk
-from transformers import (
-    Seq2SeqTrainer,
-    Seq2SeqTrainingArguments,
-    SpeechT5ForTextToSpeech,
-    SpeechT5Processor,
-)
+from transformers import SpeechT5ForTextToSpeech, SpeechT5Processor
 
 from tts.collator import TTSDataCollatorWithPadding
-from tts.config import abspath, finetuned_run_dir, load_config, resolve_model, resolve_train_device
-from tts.manual_trainer import STATE_FILE, ManualTrainer
+from tts.config import (
+    abspath,
+    finetuned_run_dir,
+    load_config,
+    resolve_batch_sizes,
+    resolve_init_model,
+    resolve_train_device,
+)
+from tts.hub_sync import HubSync, sync_enabled
+from tts.manual_trainer import STATE_FILE, ManualTrainer, checkpoint_step, latest_checkpoint
 from tts.model_utils import extend_text_embeddings
 
 
-def train_with_hf_trainer(cfg, model, processor, ds, collator, out_dir, kind, resume_flag):
-    """CPU / CUDA: Hugging Face Seq2SeqTrainer."""
-    t = cfg["training"]
-    fp16 = kind == "cuda" if t["fp16"] == "auto" else bool(t["fp16"])
-    print(f"fp16={fp16}")
-    training_args = Seq2SeqTrainingArguments(
-        output_dir=str(out_dir),
-        run_name=t["run_name"],
-        per_device_train_batch_size=t["per_device_train_batch_size"],
-        per_device_eval_batch_size=t["per_device_eval_batch_size"],
-        gradient_accumulation_steps=t["gradient_accumulation_steps"],
-        learning_rate=float(t["learning_rate"]),
-        warmup_steps=t["warmup_steps"],
-        max_steps=t["max_steps"],
-        gradient_checkpointing=t["gradient_checkpointing"],
-        gradient_checkpointing_kwargs={"use_reentrant": False},  # reentrant lỗi với SpeechT5
-        fp16=fp16,
-        use_cpu=kind == "cpu",
-        eval_strategy="steps",
-        eval_steps=t["eval_steps"],
-        save_steps=t["save_steps"],
-        logging_steps=t["logging_steps"],
-        save_total_limit=t["save_total_limit"],
-        load_best_model_at_end=True,
-        greater_is_better=False,
-        label_names=["labels"],
-        report_to=["tensorboard"],
-        logging_dir=str(abspath(cfg["paths"]["logs_dir"]) / t["run_name"]),
-        dataloader_num_workers=0,  # an toàn trên Windows
-        seed=t["seed"],
-        push_to_hub=t["push_to_hub"],
-        hub_model_id=t["hub_model_id"],
-    )
-    trainer = Seq2SeqTrainer(
-        model=model,
-        args=training_args,
-        train_dataset=ds["train"],
-        eval_dataset=ds["test"],
-        data_collator=collator,
-        processing_class=processor,
-    )
-    resume = None
-    if resume_flag:
-        from transformers.trainer_utils import get_last_checkpoint
-
-        resume = get_last_checkpoint(str(out_dir)) if out_dir.is_dir() else None
-        print(f"Tiếp tục từ: {resume}" if resume else "Chưa có checkpoint nào -> train từ đầu")
-    trainer.train(resume_from_checkpoint=resume)
-
-    final = out_dir / "final"
-    trainer.save_model(str(final))
-    processor.save_pretrained(str(final))
-    if t["push_to_hub"]:
-        trainer.push_to_hub()
-    return final
-
-
-def train_with_manual_loop(cfg, model, processor, ds, collator, out_dir, device, resume_flag):
-    """DirectML: vòng train PyTorch thuần (HF Trainer không hỗ trợ thiết bị DirectML)."""
-    t = cfg["training"]
-    trainer = ManualTrainer(model, processor, ds["train"], ds["test"], collator, t, out_dir,
-                            abspath(cfg["paths"]["logs_dir"]) / t["run_name"], device)
-    best = trainer.train(t["max_steps"], resume=resume_flag)
-    final = out_dir / "final"
-    shutil.copytree(best, final, ignore=shutil.ignore_patterns(STATE_FILE), dirs_exist_ok=True)
-    return final
+def check_tokenizer_matches(processor, ck: Path):
+    """Resuming with a tokenizer that differs from the checkpoint's would silently map
+    characters to the wrong embeddings, so refuse."""
+    saved = SpeechT5Processor.from_pretrained(ck).tokenizer.get_vocab()
+    if saved != processor.tokenizer.get_vocab():
+        raise SystemExit(
+            f"Tokenizer trong data/processed khác tokenizer của {ck.name}.\n"
+            "Chạy lại: python scripts/prepare_dataset.py  (nó sẽ lấy tokenizer từ checkpoint của run này)."
+        )
 
 
 def main():
@@ -108,20 +61,43 @@ def main():
                     help="ghi đè training.device trong config")
     ap.add_argument("--bench", type=int, default=0, metavar="N",
                     help="chỉ đo tốc độ: chạy N bước rồi dừng, không eval/không lưu")
+    ap.add_argument("--no-sync", action="store_true", help="không đồng bộ Hugging Face Hub lần này")
     args = ap.parse_args()
     cfg = load_config(args.config)
-    t = cfg["training"]
 
-    kind, device = resolve_train_device(args.device or t.get("device", "auto"))
+    kind, device = resolve_train_device(args.device or cfg["training"].get("device", "auto"))
     print(f"Thiết bị: {kind} ({device}) | torch {torch.__version__} | CPU threads {torch.get_num_threads()}")
+    cfg["training"] = t = resolve_batch_sizes(cfg["training"], kind)
+    fp16 = kind == "cuda" if str(t["fp16"]).lower() == "auto" else bool(t["fp16"]) and kind == "cuda"
+    print(f"fp16={fp16}")
 
     processed = abspath(cfg["data"]["processed_dir"])
+    out_dir = finetuned_run_dir(cfg)
+    sync = HubSync(cfg) if sync_enabled(cfg) and not args.no_sync and not args.bench else None
+    if not args.bench:
+        local_step = checkpoint_step(latest_checkpoint(out_dir))
+        files = sync._files() if sync else []
+        remote_step = sync.remote_step(files) if sync else -1
+        if not args.resume and max(local_step, remote_step) >= 0:
+            raise SystemExit(f"Run '{t['run_name']}' đã có checkpoint (máy này: {local_step}, Hub: {remote_step}).\n"
+                             "Train tiếp: thêm --resume.  Train run mới: đổi training.run_name trong config.")
+        if sync and remote_step > local_step:
+            print(f"Hub có checkpoint-{remote_step}, mới hơn máy này ({local_step}) -> tải về")
+            sync.pull()
+        elif sync and not (processed / "dataset").is_dir() and sync.has_processed(files):
+            sync.pull(checkpoints=False)
+
+    if not (processed / "dataset").is_dir():
+        raise SystemExit("Chưa có data/processed. Chạy: python scripts/prepare_dataset.py")
     processor = SpeechT5Processor.from_pretrained(processed / "processor")
     ds = load_from_disk(str(processed / "dataset"))
     print(f"Dữ liệu: train={len(ds['train'])}, test={len(ds['test'])}")
 
-    init_from = cfg["model"].get("init_from")
-    src = str(abspath(init_from)) if init_from else resolve_model(cfg, cfg["model"]["pretrained"])
+    ck = latest_checkpoint(out_dir) if args.resume else None
+    if ck:
+        check_tokenizer_matches(processor, ck)
+
+    src = resolve_init_model(cfg)
     print(f"Model khởi tạo từ: {src}")
     model = SpeechT5ForTextToSpeech.from_pretrained(src)
     added = extend_text_embeddings(model, processor.tokenizer)
@@ -129,22 +105,35 @@ def main():
         print(f"Mở rộng embedding thêm {added} token")
     model.config.use_cache = False
     collator = TTSDataCollatorWithPadding(processor, model.config.reduction_factor)
-    out_dir = finetuned_run_dir(cfg)
 
+    trainer = ManualTrainer(model, processor, ds["train"], ds["test"], collator, t, out_dir,
+                            abspath(cfg["paths"]["logs_dir"]) / t["run_name"], device, fp16=fp16)
     if args.bench:
-        # same plain loop on every device -> fair speed comparison
-        ManualTrainer(model, processor, ds["train"], ds["test"], collator, t, out_dir, out_dir, device) \
-            .train(args.bench, bench=True)
+        trainer.train(args.bench, bench=True)
         return
 
-    # ---- chọn cách train theo thiết bị ----
-    if kind == "dml":
-        final = train_with_manual_loop(cfg, model, processor, ds, collator, out_dir, device, args.resume)
-    else:  # cpu / cuda
-        final = train_with_hf_trainer(cfg, model, processor, ds, collator, out_dir, kind, args.resume)
+    best = trainer.train(t["max_steps"], resume=args.resume)
+    if best:
+        final = out_dir / "final"
+        shutil.copytree(best, final, ignore=shutil.ignore_patterns(STATE_FILE), dirs_exist_ok=True)
+        shutil.copy(processed / "speaker_embedding.npy", final / "speaker_embedding.npy")
+        print(f"Đã lưu model: {final}")
+    if trainer.stopped:
+        print(f"Đã dừng ở step {trainer.step}. Train tiếp (máy nào cũng được): python scripts/train.py --resume")
 
-    shutil.copy(processed / "speaker_embedding.npy", final / "speaker_embedding.npy")
-    print(f"Đã lưu model: {final}")
+    if sync:
+        try:
+            sync.push(f"{t['run_name']}: step {trainer.step}" + (" (dừng giữa chừng)" if trainer.stopped else ""))
+        except Exception as e:  # noqa: BLE001  (network etc.: the checkpoint is safe on disk)
+            print(f"LỖI khi đẩy lên Hub: {e}\nThử lại sau bằng: python scripts/sync.py push")
+
+    if t["push_to_hub"]:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+        api.create_repo(t["hub_model_id"], exist_ok=True)
+        api.upload_folder(repo_id=t["hub_model_id"], folder_path=str(final))
+        print(f"Đã push lên Hub: {t['hub_model_id']}")
 
 
 if __name__ == "__main__":
