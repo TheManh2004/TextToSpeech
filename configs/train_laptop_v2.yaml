@@ -9,12 +9,12 @@
 extends: train_laptop.yaml
 
 model:
-  init_from: models/finetuned/speecht5_vi_laptop/final   # model laptop đã train (dùng cả tokenizer của nó)
+  init_from: models/finetuned/speecht5_vi_laptop/final # model laptop đã train (dùng cả tokenizer của nó)
 
 data:
-  max_samples: 5000                        # 3000 mẫu cũ + 2000 mẫu mới (lấy theo thứ tự từ đầu dataset)
-  processed_dir: data/processed_laptop_v2  # thư mục riêng, không ghi đè dữ liệu 3000 mẫu
+  max_samples: 5000 # 3000 mẫu cũ + 2000 mẫu mới (lấy theo thứ tự từ đầu dataset)
+  processed_dir: data/processed_laptop_v2 # thư mục riêng, không ghi đè dữ liệu 3000 mẫu
 
 training:
   run_name: speecht5_vi_laptop_v2
-  max_steps: 6000          # ~4750 câu train / batch 8 ~ 594 bước/epoch -> ~10 epoch; laptop ~1 giây/bước
+  max_steps: 7000 # ~4750 câu train / batch 8 ~ 594 bước/epoch -> ~10 epoch; laptop ~1 giây/bước
