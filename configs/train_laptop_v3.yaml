@@ -1,0 +1,9 @@
+extends: train_laptop.yaml
+model:
+  init_from: models/finetuned/speecht5_vi_laptop_v2/final # = checkpoint-5800, loss 0.4998
+data:
+  max_samples: 8000
+  processed_dir: data/processed_laptop_v3
+training:
+  run_name: speecht5_vi_laptop_v3
+  max_steps: 10000 # ~7600 câu train / batch 8 ≈ 950 bước/epoch → ~6 epoch
